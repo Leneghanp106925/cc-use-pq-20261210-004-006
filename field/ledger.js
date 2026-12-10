@@ -7,25 +7,29 @@ function reading(data) {
 }
 
 function process(job, now, submit) {
-  const boxes = job.picks.map(pick => [pick, el('input', {
+  const progress = new Map((job.progress ?? []).map(row => [row.id, row.liters]));
+  const served = new Set(job.status === 'rerouted' ? job.reroutes.at(-1).stops : []);
+  const boxes = job.picks.filter(pick => !progress.has(pick.id) &&
+    (job.status !== 'rerouted' || served.has(pick.id))).map(pick => [pick, el('input', {
     name: pick.id, type: 'number', min: 0, max: pick.liters, value: pick.liters, required: true,
   })]);
   const timestamp = el('input', { name: 'at', type: 'datetime-local', step: '0.001', value: now.slice(0, 23), required: true });
   timestamp.addEventListener('input', () => timestamp.setCustomValidity(''));
   const note = el('input', { name: 'note', maxlength: 160, required: true });
   const deliver = el('button', { type: 'submit' }, '登记实浇量');
-  const cancel = button('撤销派工', async () => {
+  const cancel = job.status === 'issued' ? button('撤销派工', async () => {
     if (!note.reportValidity()) return;
     cancel.disabled = true;
     await submit('cancel', { id: job.id, note: note.value });
     cancel.disabled = false;
-  }, 'secondary');
+  }, 'secondary') : null;
   return el('form', { onsubmit: async event => {
     event.preventDefault();
     deliver.disabled = true;
     try {
+      const fixed = [...progress].map(([id, liters]) => ({ id, liters }));
       await submit('deliver', { id: job.id, note: note.value, at: reading(timestamp.value),
-        delivery: boxes.map(([pick, input]) => ({ id: pick.id, liters: Number(input.value) })) });
+        delivery: [...fixed, ...boxes.map(([pick, input]) => ({ id: pick.id, liters: Number(input.value) }))] });
     } catch {
       timestamp.setCustomValidity('请输入有效的浇灌时间');
       timestamp.reportValidity();
@@ -33,22 +37,33 @@ function process(job, now, submit) {
       deliver.disabled = false;
     }
   } }, field('浇灌时间（UTC）', timestamp),
-  boxes.map(([pick, input]) => field(pick.name + '实浇（升）', input)),
-  field('办理说明', note), el('div', { class: 'line' }, deliver, cancel));
+    boxes.map(([pick, input]) => field(pick.name + '实浇（升）', input)),
+    field('办理说明', note), el('div', { class: 'line' }, deliver, cancel));
 }
 
 function workCard(job, now, submit) {
   const headings = new Map(job.picks.map(pick => [pick.id, pick.name]));
   const details = job.delivery?.map(item => el('li', { 'data-delivered': item.id },
     headings.get(item.id) + ' · 实浇 ' + item.liters + ' 升')) ??
-    job.picks.map(item => el('li', {}, item.name + ' · 预留 ' + item.liters + ' 升'));
+    job.picks.map(item => {
+      const done = job.progress?.find(row => row.id === item.id);
+      return el('li', { 'data-pick-row': item.id }, item.name + ' · ' +
+        (done ? '改道前已实浇 ' + done.liters + ' 升' : '预留 ' + item.liters + ' 升'));
+    });
+  const rerouteLink = ['issued', 'rerouted', 'halted'].includes(job.status)
+    ? el('p', {}, el('a', { href: '/?view=reroute&order=' + job.id, 'data-reroute-link': job.id },
+        '办理推车改道')) : null;
+  const haltLine = job.halt ? el('p', { class: 'warning', 'data-halt-note': job.id },
+    '停派：' + job.halt.note) : null;
   return el('article', { class: 'card', 'data-order': job.id, 'data-order-status': job.status },
     el('h2', {}, '派工 #' + job.id + ' · ' + statuses[job.status]),
     el('p', {}, job.crew + ' · 签发 ' + formatTime(job.issuedAt) + ' UTC'),
     el('ul', {}, details),
     job.deliveryNote ? el('p', {}, job.deliveryNote) : null,
     job.cancelReason ? el('p', {}, '撤单原因：' + job.cancelReason) : null,
-    job.status === 'issued' ? process(job, now, submit) : null,
+    job.returnNote ? el('p', {}, '回站退水：' + job.returnNote) : null,
+    haltLine, rerouteLink,
+    job.status === 'issued' || job.status === 'rerouted' ? process(job, now, submit) : null,
     job.status === 'watered' ? button('核对浇后复查', () => submit('followup', { id: job.id })) : null,
     job.evaluations ? el('ul', {}, job.evaluations.map(row => el('li', { 'data-followup': row.id },
       headings.get(row.id) + ' · 巡查 #' + row.record + ' · ' +

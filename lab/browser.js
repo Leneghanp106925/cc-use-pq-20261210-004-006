@@ -62,8 +62,10 @@ export async function record(engine, origin, scenario, narrow) {
         const lower = marks[index - 1]?.time ?? 0;
         return { view, elapsed: Math.round(time - lower), ...summarize(timings.entries, lower, time) };
       }),
+      entries: timings.entries,
+      marks: timings.marks,
       coverage: coverageEntries(coverage, origin),
-      layoutShift: layoutScore(timings.shifts), screens: timings.screens, marks: timings.marks,
+      layoutShift: layoutScore(timings.shifts), screens: timings.screens,
     };
   } finally {
     await context.close();

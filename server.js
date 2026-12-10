@@ -8,6 +8,7 @@ import { trend, need, Problem } from './survey/records.js';
 import { balance } from './water/stock.js';
 import { plan } from './water/planning.js';
 import { orders } from './water/orders.js';
+import { rerouteProposal, outbound } from './water/reroute.js';
 import { openBook } from './logbook/database.js';
 import { exportTrace, trace } from './logbook/trace.js';
 
@@ -60,10 +61,32 @@ function readBook(book, path, query) {
     return trend(state, query.get('plot'), Number(limit));
   }
   if (path === '/api/trace') return trace(state, query.get('plot'));
-  if (path === '/api/plan') return plan(state, query.get('station'), at);
+  if (path === '/api/plan') {
+    const result = plan(state, query.get('station'), at);
+    return { ...result, outbound: outbound(state).filter(row => row.station === result.station) };
+  }
+  if (path === '/api/reroute') {
+    const id = Number(query.get('order'));
+    const job = state.orders.find(row => row.id === id);
+    if (!job) throw new Problem('order', '未找到该派工', 404);
+    const base = { order: job, at };
+    if (!query.has('node') || !query.has('blocked')) return base;
+    const blocked = query.get('blocked') ? query.get('blocked').split(',').filter(Boolean) : [];
+    const completed = query.has('completed') && query.get('completed')
+      ? query.get('completed').split(';').filter(Boolean).map(pair => {
+        const [plotId, liters] = pair.split(':');
+        return { id: plotId, liters: Number(liters) };
+      }) : [];
+    const proposal = rerouteProposal(state, job, {
+      node: query.get('node'), blocked, completed,
+      at: query.get('at') ?? at, note: query.get('note') ?? '现场封路改道核对',
+    }, at);
+    return { ...base, proposal };
+  }
   if (path === '/api/orders') {
     const status = query.get('status');
-    need(status === null || ['issued', 'watered', 'closed', 'cancelled'].includes(status),
+    need(status === null || ['issued', 'watered', 'closed', 'cancelled',
+      'rerouted', 'halted', 'returned'].includes(status),
       'status', '派工过滤条件无效');
     return { at, orders: orders(state, status) };
   }

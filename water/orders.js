@@ -1,6 +1,7 @@
 import { plot } from '../land/plots.js';
 import { history, instant, integer, label, need } from '../survey/records.js';
 import { plan } from './planning.js';
+import { reroutedDelivery } from './reroute.js';
 
 function order(state, id) {
   integer(id, 1, Number.MAX_SAFE_INTEGER, '派工编号');
@@ -30,7 +31,9 @@ export function issue(state, raw, at) {
 
 export function deliver(state, raw, at) {
   const job = order(state, raw.id);
-  need(job.status === 'issued', 'status', '派工已办理出水或已撤单', 409);
+  need(job.status === 'issued' || job.status === 'rerouted', 'status',
+    '派工已办理出水、撤单或已停止', 409);
+  if (job.status === 'rerouted') return reroutedDelivery(job, raw, at);
   need(Array.isArray(raw.delivery) && raw.delivery.length === job.picks.length,
     'delivery', '须逐个填写派工样地的实浇量');
   const keys = new Set(raw.delivery.map(item => item?.id));

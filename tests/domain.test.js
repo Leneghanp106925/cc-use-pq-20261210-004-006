@@ -137,7 +137,7 @@ test('方案同时裁决时序、风险、单趟容量和往返时限', () => {
   assert.match(result.stamp, /^[a-f0-9]{64}$/);
   assert.equal(plan(state, 'west', now).stamp, result.stamp);
   assert.notEqual(plan(state, 'east', now).stamp, result.stamp);
-  assert.deepEqual(balance(state, 'west'), { capacity: 420, shift: 210, reserved: 0, used: 0, available: 420 });
+  assert.deepEqual(balance(state, 'west'), { capacity: 420, shift: 210, reserved: 0, used: 0, away: 0, available: 420 });
   assert.deepEqual([...activePlots(state)], []);
 });
 

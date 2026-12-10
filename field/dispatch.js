@@ -1,4 +1,4 @@
-import { el, excluded, field, heading, list } from './ui.js';
+import { el, excluded, field, heading, list, statuses } from './ui.js';
 
 function numbered(picks) {
   return picks.map((pick, index) => el('span', { 'data-pick': pick.id },
@@ -35,12 +35,19 @@ export async function render({ read, write, query, report, refresh }) {
   el('p', { 'data-budget': result.liters }, '配水 ' + result.liters + ' 升 · 往返 ' +
     (result.route?.minutes ?? 0) + ' 分钟'),
   field('班组名称', crew), confirm, el('a', { href: '/?view=ledger' }, '打开作业台账'));
+  const outside = result.outbound ?? [];
   return [heading('补水派工', base.name + ' · 修订 ' + result.revision),
     stationTabs(stations, base.id),
     el('section', { class: 'card', 'aria-label': '站点水量' },
       el('p', { 'data-water': result.pool.available }, '可用 ' + result.pool.available +
         ' 升 · 已预留 ' + result.pool.reserved + ' 升 · 已浇 ' + result.pool.used + ' 升'),
       el('p', {}, '单趟容量 ' + result.pool.shift + ' 升')),
+    outside.length ? el('section', { class: 'card', 'aria-label': '在外派工余量' },
+      el('h2', {}, '在外派工：未确认回站的余量暂不能承诺'),
+      el('ul', {}, outside.map(job => el('li', { 'data-outbound': job.id },
+        '派工 #' + job.id + ' · ' + job.crew + ' · ' + statuses[job.status] +
+        ' · 未承诺余量 ' + job.reserved + ' 升 · ',
+        el('a', { href: '/?view=reroute&order=' + job.id }, '办理改道'))))) : null,
     el('div', { class: 'columns' }, proposal,
       el('div', { class: 'stack' },
         list('配水次序', numbered(result.picks), '当前无可服务样地。'),

@@ -2,7 +2,8 @@ export const risks = {
   unseen: '待首巡', stale: '需更新巡查', review: '病斑待核查', replacement: '需核实补植',
   normal: '湿度正常', urgent: '紧急补水', dry: '待补水',
 };
-export const statuses = { issued: '待出水', watered: '待复查', closed: '已复查', cancelled: '已撤销' };
+export const statuses = { issued: '待出水', watered: '待复查', closed: '已复查', cancelled: '已撤销',
+  rerouted: '已改道', halted: '已停派', returned: '已回站退水' };
 export const excluded = { ...risks, active: '已有派工', budget: '单趟水量不足', route: '往返路线超限或不可达' };
 
 export function el(tag, attrs = {}, ...children) {

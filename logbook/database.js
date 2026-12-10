@@ -4,10 +4,12 @@ import { dirname, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { need, observe } from '../survey/records.js';
 import { issue, deliver, cancel, followup } from '../water/orders.js';
+import { halt, reroute, turnIn as turnin } from '../water/reroute.js';
 import { plot, station, stations } from '../land/plots.js';
 import { balance } from '../water/stock.js';
+import { segmentList } from '../land/routes.js';
 
-const commands = { observe, issue, deliver, cancel, followup };
+const commands = { observe, issue, deliver, cancel, followup, reroute, halt, turnin };
 const initial = { revision: 0, observations: [], orders: [] };
 const schema = `
 CREATE TABLE IF NOT EXISTS state (
@@ -33,6 +35,39 @@ function signature(action, raw) {
   return createHash('sha256').update(JSON.stringify(canonical({ action, raw }))).digest('hex');
 }
 
+function rerouteIntegrity(job) {
+  const roads = new Map(segmentList().map(row => [row.key, row]));
+  const ids = new Set(job.picks.map(row => row.id));
+  const progress = job.progress ?? [];
+  if (job.status === 'rerouted' || job.status === 'halted' ||
+      job.status === 'watered' || job.status === 'closed' || job.status === 'returned') {
+    if (progress.length) {
+      need(new Set(progress.map(row => row.id)).size === progress.length &&
+        progress.every(row => ids.has(row.id) &&
+          Number.isSafeInteger(row.liters) && row.liters >= 0 &&
+          row.liters <= job.picks.find(pick => pick.id === row.id).liters),
+      'storage', '改道已办停靠点无法核验', 500);
+    }
+  }
+  if (job.status === 'rerouted') {
+    need(Array.isArray(job.reroutes) && job.reroutes.length, 'storage', '改道派工缺少方案记录', 500);
+    for (const change of job.reroutes) {
+      need(Array.isArray(change.blocked) && change.blocked.every(key => roads.has(key)) &&
+        Array.isArray(change.stops) && change.stops.every(id => ids.has(id)) &&
+        change.route && typeof change.route.minutes === 'number',
+      'storage', '改道路段或方案无法核验', 500);
+    }
+  }
+  if (job.status === 'halted') {
+    need(job.halt && Array.isArray(job.halt.blocked) && job.halt.blocked.every(key => roads.has(key)),
+      'storage', '停派记录无法核验', 500);
+  }
+  if (job.status === 'returned') {
+    need(job.status !== 'returned' || (job.closedAt && typeof job.returnNote === 'string'),
+      'storage', '回站退水记录无法核验', 500);
+  }
+}
+
 function orderIntegrity(job, records) {
   const depot = station(job.station);
   need(depot && Array.isArray(job.picks) && job.picks.length &&
@@ -49,9 +84,14 @@ function orderIntegrity(job, records) {
         Number.isSafeInteger(row.liters) && row.liters >= 0 && row.liters <= job.picks[index].liters) &&
       typeof job.wateredAt === 'string' && job.wateredAt >= job.issuedAt,
     'storage', '实浇明细与原派工不一致', 500);
+    for (const row of job.progress ?? []) {
+      need(job.delivery.find(delivered => delivered.id === row.id)?.liters === row.liters,
+        'storage', '改道前实浇量未归原地块', 500);
+    }
   } else {
     need(job.delivery === null, 'storage', '未出水的派工含有实浇明细', 500);
   }
+  rerouteIntegrity(job);
   if (job.status === 'closed') {
     const decisions = job.delivery.filter(row => row.liters > 0);
     need(Array.isArray(job.evaluations) && job.evaluations.length === decisions.length &&
@@ -70,7 +110,7 @@ function health(state) {
     Array.isArray(state.observations) && Array.isArray(state.orders) &&
     state.observations.every((row, index) => row.id === index + 1 && plot(row.plot)) &&
     state.orders.every((row, index) => row.id === index + 1 &&
-      ['issued', 'watered', 'cancelled', 'closed'].includes(row.status)),
+      ['issued', 'watered', 'cancelled', 'closed', 'rerouted', 'halted', 'returned'].includes(row.status)),
   'storage', '巡查账册的编号或状态无法核验', 500);
   for (const job of state.orders) orderIntegrity(job, state.observations);
   for (const depot of stations) {

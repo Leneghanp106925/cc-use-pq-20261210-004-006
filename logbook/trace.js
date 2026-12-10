@@ -2,7 +2,7 @@ import { plot } from '../land/plots.js';
 import { need } from '../survey/records.js';
 
 const kinds = { observation: '现场巡查', issue: '签发预留', delivery: '实浇',
-  cancel: '撤销', followup: '浇后复查' };
+  cancel: '撤销', followup: '浇后复查', reroute: '改道确认', halt: '停止派水', turnin: '回站退水' };
 
 function timeOrder(a, b) {
   return a.at.localeCompare(b.at) || a.rank - b.rank || a.number - b.number;
@@ -28,10 +28,35 @@ export function trace(state, id) {
     if (delivered) {
       rows.push({ kind: 'delivery', rank: 2, number: job.id, at: job.wateredAt,
         actor: job.crew, liters: delivered.liters, note: job.deliveryNote });
+    } else {
+      const progress = (job.progress ?? []).find(entry => entry.id === id);
+      if (progress) {
+        rows.push({ kind: 'delivery', rank: 2, number: job.id,
+          at: job.reroutes?.at(-1)?.at ?? job.halt?.at ?? job.issuedAt,
+          actor: job.crew, liters: progress.liters, note: '改道前已实浇' });
+      }
+    }
+    const droppedBy = change => change?.unneeded?.some(row => row.id === id)
+      ? '湿度新证据：原定服务已无必要'
+      : change?.unreachable?.some(row => row.id === id)
+        ? '班次内无法继续服务' : null;
+    for (const change of job.reroutes ?? []) {
+      rows.push({ kind: 'reroute', rank: 3, number: job.id, at: change.at,
+        actor: job.crew, liters: pick.liters,
+        note: droppedBy(change) ?? (change.stops.includes(id) ? '改道后继续服务' : '改道经停点调整') });
+    }
+    if (job.halt) {
+      rows.push({ kind: 'halt', rank: 3, number: job.id, at: job.halt.at,
+        actor: job.crew, liters: pick.liters, note: droppedBy(job.halt) ?? '无合规返程，停止继续派水' });
+    }
+    if (job.status === 'returned') {
+      rows.push({ kind: 'turnin', rank: 4, number: job.id, at: job.closedAt,
+        actor: job.crew, liters: pick.liters - ((job.progress ?? []).find(row => row.id === id)?.liters ?? 0),
+        note: job.returnNote });
     }
     const checked = job.evaluations?.find(entry => entry.id === id);
     if (checked) {
-      rows.push({ kind: 'followup', rank: 3, number: job.id, at: job.closedAt,
+      rows.push({ kind: 'followup', rank: 5, number: job.id, at: job.closedAt,
         actor: job.crew, moisture: checked.moisture, basis: checked.record,
         note: checked.result === 'recovered' ? '湿度恢复' : '仍干燥' });
     }

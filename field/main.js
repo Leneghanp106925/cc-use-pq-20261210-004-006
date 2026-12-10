@@ -5,6 +5,7 @@ const loaders = {
   dispatch: () => import('./dispatch.js'),
   ledger: () => import('./ledger.js'),
   terrain: () => import('./terrain.js'),
+  reroute: () => import('./reroute.js'),
 };
 const workspace = document.querySelector('#workspace');
 const notice = document.querySelector('#notice');

@@ -61,7 +61,7 @@ test('水量守恒贯通预留、低用量返还、完工复查和轨迹', t => 
   assert.equal(documented.value.status, 'watered');
   assert.deepEqual(documented.value.delivery, [{ id: 'ridge', liters: 64 }, { id: 'terrace', liters: 0 }]);
   assert.deepEqual(balance(book.snapshot(), 'west'),
-    { capacity: 420, shift: 210, available: 356, reserved: 0, used: 64 });
+    { capacity: 420, shift: 210, available: 356, reserved: 0, used: 64, away: 0 });
   assert.deepEqual([...activePlots(book.snapshot())], ['ridge']);
   assert.equal(preview().picks[0].id, 'terrace');
   assert.throws(() => book.perform('followup', 'followup_001', { id: 1 }), { code: 'followup', status: 422 });

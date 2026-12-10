@@ -69,7 +69,7 @@ test('实际构建拆出地形绘制和离线队列，整包包含同一组工�
   const split = await build(join(scratch, 'split'), 'split');
   const total = await build(join(scratch, 'single'), 'single');
   const primary = split.chunks.find(row => row.entry);
-  assert.equal(primary.dynamic.length, 4);
+  assert.equal(primary.dynamic.length, 5);
   assert.equal(total.chunks.length, 1);
   assert.ok(primary.brotli < total.chunks[0].brotli);
   assert.ok(primary.bytes < total.chunks[0].bytes);

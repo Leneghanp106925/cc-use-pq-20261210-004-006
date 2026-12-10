@@ -125,3 +125,79 @@ test('资源缓存、快速错误和趋势条数维持各自边界', async t => 
   assert.equal(latest.records[0].moisture, 25);
   assert.equal(latest.records[0].lagMinutes, 20);
 });
+
+test('推车改道接口给出方案与停派裁决，回站后余水才可重派', async t => {
+  const { origin, get, post } = await serve(t);
+  for (const [plot, moisture] of [['ridge', 25], ['terrace', 25]]) {
+    const res = await post('observe', 'reroute-obs-' + plot + '-01', {
+      ...survey, plot, moisture, note: '土层缺水',
+    });
+    assert.equal(res.status, 201);
+  }
+  const plan = await (await get('/api/plan?station=west')).json();
+  assert.deepEqual(plan.picks.map(row => row.id), ['ridge', 'terrace']);
+  const issued = await post('issue', 'reroute-issue-0001', {
+    station: 'west', stamp: plan.stamp, crew: '西坡作业班',
+  });
+  assert.equal(issued.status, 201);
+  // 基础接口回传原派工与原路线，不含方案
+  const base = await (await get('/api/reroute?order=1')).json();
+  assert.equal(base.order.id, 1);
+  assert.equal(base.proposal, undefined);
+  assert.ok(base.order.route.legs.length);
+  const query = new URLSearchParams({
+    order: '1', node: 'ridge', blocked: 'ridge:terrace', 'completed': 'ridge:78',
+    at, note: '岭口封路',
+  });
+  const feasible = await (await get('/api/reroute?' + query)).json();
+  assert.equal(feasible.proposal.feasible, true);
+  assert.deepEqual(feasible.proposal.stops.map(row => row.id), ['terrace']);
+  const confirmed = await post('reroute', 'reroute-confirm-01', {
+    id: 1, stamp: feasible.proposal.stamp, node: 'ridge', blocked: ['ridge:terrace'],
+    completed: [{ id: 'ridge', liters: 78 }], at, note: '岭口封路',
+  });
+  assert.equal(confirmed.status, 201);
+  assert.equal((await confirmed.json()).value.status, 'rerouted');
+  // 同一办理号重放不产生第二趟水
+  const replay = await post('reroute', 'reroute-confirm-01', {
+    id: 1, stamp: feasible.proposal.stamp, node: 'ridge', blocked: ['ridge:terrace'],
+    completed: [{ id: 'ridge', liters: 78 }], at, note: '岭口封路',
+  });
+  assert.equal(replay.status, 200);
+  // 无合规返程的方案不能确认改道，只能停派
+  const cut = new URLSearchParams({
+    order: '1', node: 'ridge', blocked: 'ridge:west,ridge:terrace', 'completed': 'ridge:78',
+    at, note: '两处塌方',
+  });
+  const blockedProposal = await (await get('/api/reroute?' + cut)).json();
+  assert.equal(blockedProposal.proposal.feasible, false);
+  const forbidden = await post('reroute', 'reroute-forbidden-1', {
+    id: 1, stamp: blockedProposal.proposal.stamp, node: 'ridge',
+    blocked: ['ridge:west', 'ridge:terrace'],
+    completed: [{ id: 'ridge', liters: 78 }], at, note: '两处塌方',
+  });
+  assert.equal(forbidden.status, 422);
+  const halted = await post('halt', 'reroute-halt-0001', {
+    id: 1, stamp: blockedProposal.proposal.stamp, node: 'ridge',
+    blocked: ['ridge:west', 'ridge:terrace'],
+    completed: [{ id: 'ridge', liters: 78 }], at, note: '两处塌方',
+  });
+  assert.equal(halted.status, 201);
+  // 外出未回站时余水仍预留
+  const whileOutside = await (await get('/api/plan?station=west')).json();
+  assert.equal(whileOutside.pool.reserved, 96);
+  assert.ok(whileOutside.outbound.some(row => row.id === 1 && row.reserved === 96));
+  const returned = await post('turnin', 'reroute-turnin-01', {
+    id: 1, note: '人车安全回站，余水退回',
+  });
+  assert.equal(returned.status, 201);
+  const afterReturn = await (await get('/api/plan?station=west')).json();
+  assert.equal(afterReturn.pool.reserved, 0);
+  assert.equal(afterReturn.pool.used, 78);
+  // 非法路段和未知派工被拦截
+  const badRoad = await get('/api/reroute?order=1&node=ridge&blocked=ghost:road&at=' + encodeURIComponent(at));
+  assert.equal(badRoad.status, 422);
+  assert.equal((await get('/api/reroute?order=99')).status, 404);
+  assert.equal((await get('/api/orders?status=halted')).status, 200);
+  assert.equal((await get('/api/orders?status=unknown')).status, 400);
+});
